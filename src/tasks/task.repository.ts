@@ -1,49 +1,74 @@
-// Repositorio: el ÚNICO lugar donde se escribe SQL para la entidad "tasks".
-// Regla de seguridad (H10.4 y H11.3): toda consulta es parametrizada ($1, $2...).
-// Nunca concatenes texto del usuario dentro del SQL: eso abre la puerta a la inyección SQL.
 import type { Pool } from '../shared/db.ts';
 import type { Task, TaskInput } from './task.model.ts';
 
 type TaskRow = {
   id: number;
   title: string;
+  temperature: number;
+  humidity: number;
+  aqi: number;
+  condition: string;
   done: boolean;
   created_at: Date;
 };
 
-const COLUMNS = 'id, title, done, created_at';
+const COLUMNS = 'id, title, temperature, humidity, aqi, condition, done, created_at';
 
 function toTask(row: TaskRow): Task {
-  return { id: row.id, title: row.title, done: row.done, createdAt: row.created_at.toISOString() };
+  return {
+
+    id: row.id,
+    title: row.title,
+    temperature: Number(row.temperature),
+    humidity: Number(row.humidity),
+    aqi: Number(row.aqi),
+    condition: row.condition,
+    done: Boolean(row.done),
+    createdAt: new Date().toISOString(),
+  };
 }
 
 export function createTaskRepository(pool: Pool) {
   return {
     async list(): Promise<Task[]> {
       const { rows } = await pool.query<TaskRow>(
-        `SELECT ${COLUMNS} FROM tasks ORDER BY created_at DESC, id DESC LIMIT 500`,
+        `SELECT ${COLUMNS} FROM tasks ORDER BY id ASC`
       );
       return rows.map(toTask);
     },
 
-    async findById(id: number): Promise<Task | null> {
-      const { rows } = await pool.query<TaskRow>(`SELECT ${COLUMNS} FROM tasks WHERE id = $1`, [id]);
-      const row = rows[0];
-      return row ? toTask(row) : null;
-    },
-
     async create(input: TaskInput): Promise<Task> {
       const { rows } = await pool.query<TaskRow>(
-        `INSERT INTO tasks (title, done) VALUES ($1, $2) RETURNING ${COLUMNS}`,
-        [input.title, input.done],
+        `INSERT INTO tasks (title, temperature, humidity, aqi, condition, done)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING ${COLUMNS}`,
+        [
+          input.title,
+          input.temperature,
+          input.humidity,
+          input.aqi,
+          input.condition,
+          input.done ?? false,
+        ]
       );
-      return toTask(rows[0]!);
+      return toTask(rows[0]);
     },
 
     async update(id: number, input: TaskInput): Promise<Task | null> {
       const { rows } = await pool.query<TaskRow>(
-        `UPDATE tasks SET title = $2, done = $3 WHERE id = $1 RETURNING ${COLUMNS}`,
-        [id, input.title, input.done],
+        `UPDATE tasks
+         SET title = $2, temperature = $3, humidity = $4, aqi = $5, condition = $6, done = $7
+         WHERE id = $1
+         RETURNING ${COLUMNS}`,
+        [
+          id,
+          input.title,
+          input.temperature,
+          input.humidity,
+          input.aqi,
+          input.condition,
+          input.done ?? false,
+        ]
       );
       const row = rows[0];
       return row ? toTask(row) : null;

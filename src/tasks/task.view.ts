@@ -1,12 +1,22 @@
-// Pantalla de la funcionalidad "tareas": TypeScript + DOM, sin framework.
-// src/app/web/main.ts la arranca con startTaskView().
-import { taskApi } from './task.api.ts';
-import type { Task } from './task.model.ts';
+﻿import { taskApi } from './task.api.ts';
+import type { Task, TaskInput } from './task.model.ts';
 
 function byId<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
-  if (!element) throw new Error(`No existe el elemento #${id}`);
+  if (!element) {
+    throw new Error(`No existe el elemento #${id}`);
+  }
   return element as T;
+}
+
+function optionalById<T extends HTMLElement>(id: string): T | null {
+  return document.getElementById(id) as T | null;
+}
+
+function toNumberOrDefault(value: string | undefined, fallback: number): number {
+  if (!value || value.trim() === '') return fallback;
+  const parsed = Number(value);
+  return Number.isNaN(parsed) ? fallback : parsed;
 }
 
 export function startTaskView(): void {
@@ -17,70 +27,92 @@ export function startTaskView(): void {
   const count = byId<HTMLSpanElement>('task-count');
   const emptyState = byId<HTMLParagraphElement>('empty-state');
 
+  const tempInput = optionalById<HTMLInputElement>('task-temperature');
+  const humidityInput = optionalById<HTMLInputElement>('task-humidity');
+  const aqiInput = optionalById<HTMLInputElement>('task-aqi');
+  const conditionInput = optionalById<HTMLInputElement>('task-condition');
+
   let tasks: Task[] = [];
 
   function render(): void {
-    list.replaceChildren(
-      ...tasks.map((task) => {
-        const item = document.createElement('li');
-        item.className = task.done ? 'task done' : 'task';
-
-        const checkbox = document.createElement('input');
-        checkbox.type = 'checkbox';
-        checkbox.checked = task.done;
-        checkbox.id = `task-${task.id}`;
-        checkbox.addEventListener('change', () => void toggle(task));
-
-        const label = document.createElement('label');
-        label.htmlFor = checkbox.id;
-        label.textContent = task.title; // textContent, nunca innerHTML: evita XSS (H11.3)
-
-        const remove = document.createElement('button');
-        remove.type = 'button';
-        remove.className = 'link';
-        remove.textContent = 'Eliminar';
-        remove.setAttribute('aria-label', `Eliminar ${task.title}`);
-        remove.addEventListener('click', () => void removeTask(task));
-
-        item.append(checkbox, label, remove);
-        return item;
-      }),
-    );
-    count.textContent = `(${tasks.length})`;
+    list.innerHTML = '';
+    count.textContent = String(tasks.length);
     emptyState.hidden = tasks.length > 0;
-  }
 
-  async function load(): Promise<void> {
-    tasks = await taskApi.list();
-    render();
-  }
+    for (const task of tasks) {
+      const item = document.createElement('li');
+      item.dataset.id = String(task.id);
 
-  async function toggle(task: Task): Promise<void> {
-    const updated = await taskApi.update(task.id, { title: task.title, done: !task.done });
-    tasks = tasks.map((t) => (t.id === updated.id ? updated : t));
-    render();
-  }
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = task.done;
+      checkbox.addEventListener('change', async () => {
+        const updated = await taskApi.update(task.id, {
+          title: task.title,
+          temperature: task.temperature,
+          humidity: task.humidity,
+          aqi: task.aqi,
+          condition: task.condition,
+          done: checkbox.checked,
+        });
+        if (updated) {
+          tasks = tasks.map((t) => (t.id === task.id ? updated : t));
+          render();
+        }
+      });
 
-  async function removeTask(task: Task): Promise<void> {
-    await taskApi.remove(task.id);
-    tasks = tasks.filter((t) => t.id !== task.id);
-    render();
+      const details = document.createElement('span');
+      details.textContent = `${task.title} — ${task.temperature} °C | Humedad: ${task.humidity}% | AQI: ${task.aqi} | ${task.condition}`;
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.textContent = 'Eliminar';
+      deleteBtn.addEventListener('click', async () => {
+        await taskApi.remove(task.id);
+        tasks = tasks.filter((t) => t.id !== task.id);
+        render();
+      });
+
+      item.append(checkbox, details, deleteBtn);
+      list.appendChild(item);
+    }
   }
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     formError.textContent = '';
+
+    const title = titleInput.value.trim();
+    if (!title) {
+      formError.textContent = 'Ingresa un sector o título válido.';
+      return;
+    }
+
+    const payload: TaskInput = {
+      title,
+      temperature: toNumberOrDefault(tempInput?.value, 24),
+      humidity: toNumberOrDefault(humidityInput?.value, 70),
+      aqi: toNumberOrDefault(aqiInput?.value, 42),
+      condition: conditionInput?.value.trim() || 'Parcialmente nublado',
+      done: false,
+    };
+
     try {
-      const created = await taskApi.create({ title: titleInput.value, done: false });
+      const created = await taskApi.create(payload);
       tasks = [created, ...tasks];
       titleInput.value = '';
       render();
-    } catch (error) {
-      formError.textContent = error instanceof Error ? error.message : 'No se pudo guardar';
+    } catch (err) {
+      formError.textContent = err instanceof Error ? err.message : 'Error al guardar registro.';
     }
   });
 
-  load().catch(() => {
-    formError.textContent = 'No se pudo conectar con la API. ¿Está corriendo `npm run dev`?';
-  });
+  void (async () => {
+    try {
+      tasks = await taskApi.list();
+      render();
+    } catch (err) {
+      formError.textContent = err instanceof Error ? err.message : 'Error al cargar registros.';
+    }
+  })();
 }
